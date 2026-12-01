@@ -128,8 +128,20 @@
   .band .kb { fill: var(--band-bg); } .band .k1 { stroke: var(--band-k1); } .band .k2 { stroke: var(--band-k2); } .band .kd { fill: var(--band-k1); }
 
   /* =================== Edit-only controls =================== */
-  #selectBtn { position: absolute; top: 1.2vw; right: 0; z-index: 5; font-size: 13px; padding: 7px 14px; background: var(--gold); color: var(--navy); font-weight: 800; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
-  #hint { position: absolute; right: 0; top: 4.4vw; z-index: 5; font-size: 11px; font-weight: 700; color: var(--navy); background: #fff8d6; border: 1px solid var(--gold); border-radius: 6px; padding: 3px 8px; max-width: 200px; text-align: right; }
+  #tools { position: absolute; top: 1.2vw; right: 0; z-index: 5; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  #tools .row { display: flex; gap: 5px; }
+  #tools button { font-size: 13px; padding: 7px 14px; font-weight: 800; box-shadow: 0 2px 6px rgba(0,0,0,.25); }
+  #selectBtn { background: var(--gold); color: var(--navy); }
+  #presentBtn { background: #2e9e5b; color: #fff; }
+  #linkBtn { background: #fff; color: var(--navy); }
+  #hint { font-size: 11px; font-weight: 700; color: var(--navy); background: #fff8d6; border: 1px solid var(--gold); border-radius: 6px; padding: 3px 8px; max-width: 220px; text-align: right; }
+  .web-only { display: none !important; }
+  body.web .web-only { display: inline-block !important; }
+  #toast { position: fixed; left: 50%; bottom: 3.5vw; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 8px 16px; border-radius: 20px; font-size: 14px; font-weight: 700; z-index: 20; opacity: 0; transition: opacity .3s; pointer-events: none; }
+  #toast.on { opacity: 1; }
+  #exitBtn { display: none; position: fixed; top: 0.6vw; right: 0.6vw; z-index: 15; font-size: 12px; padding: 6px 12px; font-weight: 800; background: rgba(11,20,51,.85); color: #fff; opacity: 0; transition: opacity .3s; }
+  body.web.presenting #exitBtn { display: block; }
+  #exitBtn:hover, #exitBtn:focus { opacity: 1; }
   body.presenting .edit-only { display: none !important; }
 
   /* =================== Picker (edit mode only, fixed px) =================== */
@@ -193,8 +205,16 @@
     <rect width="1920" height="40" fill="url(#kw)"/>
   </svg>
 
-  <button id="selectBtn" class="edit-only">Click here to change questions</button>
-  <div id="hint" class="edit-only">Refer to the presentation notes for how to use this slide</div>
+  <div id="tools" class="edit-only">
+    <div class="row">
+      <button id="linkBtn" class="web-only" title="Copy a link that opens this starter with these questions">🔗 Copy link</button>
+      <button id="presentBtn" class="web-only" title="Full screen (Esc to exit)">▶ Present</button>
+      <button id="selectBtn">Click here to change questions</button>
+    </div>
+    <div id="hint">Refer to the presentation notes for how to use this slide</div>
+  </div>
+  <div id="toast"></div>
+  <button id="exitBtn" title="Exit full screen (Esc)">✕ Exit</button>
 </div>
 
 <div id="picker" hidden>
@@ -215,7 +235,7 @@
    SETTINGS — paste your Google Apps Script web app URL between the quotes.
    Leave it empty ('') to use the built-in demo questions.
    ===================================================================== */
-const LIBRARY_URL = 'https://script.google.com/macros/s/AKfycbwCkrdzeUJOxnsG0wa1VMRFB_kLFlx4sMnfzXat9T__BF2KPQ0iBoswDd7ABs1Nq5W-/exec';
+const LIBRARY_URL = '';
 
 /* Design: 'a' = Ngahere (forest green), 'b' = FDMC navy + green, 'c' = Kākāriki (bold green board) */
 const THEME = 'c';
@@ -386,7 +406,7 @@ function stepBack() {
 }
 $('app').addEventListener('click', e => {
   grabFocus();
-  if (e.target.closest('#tcard, #selectBtn, #hint, #picker')) return;
+  if (e.target.closest('#tcard, #tools, #picker, #toast, #exitBtn')) return;
   stepForward();
 });
 // Keyboard only reaches the add-in while it has focus, so take focus whenever possible
@@ -601,10 +621,11 @@ async function savePicker() {
     await store.save(state);
     $('picker').hidden = true;
     renderGrid();
+    if (!inOffice) { history.replaceState(null, '', shareLink()); toast('Saved. Use 🔗 Copy link to share or reuse this starter.'); }
   } catch (e) {
     $('pBody').insertAdjacentHTML('afterbegin', `<div class="msg err">Couldn’t save: ${esc(e.message || e)}</div>`);
   } finally {
-    $('pSave').textContent = 'Save to this slide'; $('pSave').disabled = picked.length === 0;
+    $('pSave').textContent = inOffice ? 'Save to this slide' : 'Use these questions'; $('pSave').disabled = picked.length === 0;
   }
 }
 
@@ -612,8 +633,72 @@ $('selectBtn').addEventListener('click', openPicker);
 $('pCancel').addEventListener('click', () => { $('picker').hidden = true; });
 $('pSave').addEventListener('click', savePicker);
 
+/* ---------------- Browser mode (not inside PowerPoint) ---------------- */
+function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove('on'), 3500); }
+function shareLink() {
+  const u = new URL(location.href); u.search = ''; u.hash = '';
+  const ids = state.questions.map(q => q.id).filter(Boolean);
+  if (ids.length) u.searchParams.set('q', ids.join(','));
+  u.searchParams.set('t', String(state.minutes || 5));
+  const th = new URLSearchParams(location.search).get('theme'); if (th) u.searchParams.set('theme', th);
+  return u.toString().replace(/%2C/g, ',');
+}
+$('linkBtn').addEventListener('click', async () => {
+  if (!state.questions.length) return toast('Choose some questions first.');
+  const link = shareLink();
+  try { await navigator.clipboard.writeText(link); toast('Link copied – paste it into your lesson plan, Classroom or slides.'); }
+  catch (e) { history.replaceState(null, '', link); toast('Copy the address from the address bar – it now holds this starter.'); }
+});
+function setPresenting(on) {
+  document.body.classList.toggle('presenting', on);
+  if (on) { $('picker').hidden = true; try { $('app').focus({ preventScroll: true }); } catch (e) {} }
+}
+$('presentBtn').addEventListener('click', () => {
+  const el = document.documentElement;
+  if (el.requestFullscreen) el.requestFullscreen().catch(() => setPresenting(true));
+  else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  else setPresenting(true);
+});
+$('exitBtn').addEventListener('click', e => {
+  e.stopPropagation();
+  if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen(); else setPresenting(false);
+});
+['fullscreenchange', 'webkitfullscreenchange'].forEach(ev =>
+  document.addEventListener(ev, () => setPresenting(!!(document.fullscreenElement || document.webkitFullscreenElement))));
+document.addEventListener('keydown', e => {   // Esc leaves "present" mode even without the fullscreen API
+  if (e.key === 'Escape' && !inOffice && document.body.classList.contains('presenting') && !document.fullscreenElement) setPresenting(false);
+});
+
+/* A link like ?q=Y9-INT-001,Y9-PER-003&t=10 opens a starter with those questions */
+async function loadFromLink(ids, minutes) {
+  state.minutes = [5, 10, 15, 20].includes(minutes) ? minutes : 5;
+  try {
+    const all = LIBRARY_URL ? (await libGet('action=list')).questions : DEMO;
+    const byId = {}; all.forEach(q => byId[q.id] = q);
+    const qs = ids.map(id => byId[id]).filter(Boolean).slice(0, MAX_Q).map(q => ({ ...q }));
+    const need = qs.filter(q => q.image && !String(q.image).startsWith('data:'));
+    if (need.length && LIBRARY_URL) {
+      const j = await libGet('action=images&ids=' + encodeURIComponent(need.map(q => q.id).join(',')));
+      for (const q of need) q.image = await shrinkImage((j.images && j.images[q.id]) || '');
+    }
+    state.questions = qs.map(q => ({ id: q.id, question: q.question, answer: q.answer, image: q.image || '' }));
+    if (qs.length < ids.length) toast('Some questions in this link are no longer in the library.');
+  } catch (e) {
+    toast('Couldn’t load the questions in this link – check the internet connection.');
+  }
+  renderGrid(); setMinutes(state.minutes, false);
+}
+
 /* ---------------- Start-up ---------------- */
 function boot() {
+  if (!inOffice) {
+    document.body.classList.add('web');
+    $('selectBtn').textContent = 'Choose questions';
+    $('hint').textContent = '▶ Present = full screen (Esc to exit) · 🔗 Copy link to reuse or share';
+    $('pSave').textContent = 'Use these questions';
+    const p = new URLSearchParams(location.search), ids = (p.get('q') || '').split(',').map(x => x.trim()).filter(Boolean);
+    if (ids.length) { renderGrid(); setMinutes(parseInt(p.get('t'), 10) || 5, false); loadFromLink(ids, parseInt(p.get('t'), 10)); return; }
+  }
   const saved = store.load();
   if (saved && saved.questions) state = { questions: saved.questions, minutes: saved.minutes || 5 };
   renderGrid();
